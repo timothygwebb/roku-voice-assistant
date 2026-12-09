@@ -4,6 +4,7 @@ Simple test script for the mobile app API endpoints.
 Tests basic functionality without requiring a real Roku device.
 """
 
+import os
 import requests
 import json
 import time
@@ -11,10 +12,20 @@ import sys
 
 API_BASE = "http://localhost:5000"
 
+# The API now requires the shared token (same value as ROKU_API_TOKEN
+# on the server). Set it in the environment before running this script.
+API_TOKEN = os.environ.get("ROKU_API_TOKEN", "")
+
+
+def _headers():
+    if API_TOKEN:
+        return {"Authorization": "Bearer " + API_TOKEN}
+    return {}
+
 def test_status():
     """Test the status endpoint"""
     print("Testing /api/status...")
-    response = requests.get(f"{API_BASE}/api/status")
+    response = requests.get(f"{API_BASE}/api/status", headers=_headers())
     assert response.status_code == 200
     data = response.json()
     assert data['success'] == True
@@ -27,7 +38,7 @@ def test_config():
     
     # Test POST
     response = requests.post(
-        f"{API_BASE}/api/config",
+        f"{API_BASE}/api/config", headers=_headers(),
         json={"roku_ip": "192.168.1.100"}
     )
     assert response.status_code == 200
@@ -36,7 +47,7 @@ def test_config():
     print("✓ Config POST working")
     
     # Test GET
-    response = requests.get(f"{API_BASE}/api/config")
+    response = requests.get(f"{API_BASE}/api/config", headers=_headers())
     assert response.status_code == 200
     data = response.json()
     assert data['success'] == True
@@ -49,7 +60,7 @@ def test_keypress():
     """Test keypress endpoint (will fail without real Roku)"""
     print("\nTesting /api/keypress...")
     response = requests.post(
-        f"{API_BASE}/api/keypress",
+        f"{API_BASE}/api/keypress", headers=_headers(),
         json={"key": "Home"}
     )
     assert response.status_code == 200
@@ -63,7 +74,7 @@ def test_launch():
     """Test app launch endpoint"""
     print("\nTesting /api/launch...")
     response = requests.post(
-        f"{API_BASE}/api/launch",
+        f"{API_BASE}/api/launch", headers=_headers(),
         json={"app_id": "12", "app_name": "Netflix"}
     )
     assert response.status_code == 200
@@ -76,7 +87,7 @@ def test_voice():
     """Test voice command endpoint"""
     print("\nTesting /api/voice...")
     response = requests.post(
-        f"{API_BASE}/api/voice",
+        f"{API_BASE}/api/voice", headers=_headers(),
         json={"command": "play"}
     )
     assert response.status_code == 200
@@ -91,7 +102,7 @@ def test_invalid_requests():
     
     # Missing required field
     response = requests.post(
-        f"{API_BASE}/api/keypress",
+        f"{API_BASE}/api/keypress", headers=_headers(),
         json={}
     )
     assert response.status_code == 400
@@ -99,7 +110,7 @@ def test_invalid_requests():
     
     # Invalid IP
     response = requests.post(
-        f"{API_BASE}/api/config",
+        f"{API_BASE}/api/config", headers=_headers(),
         json={"roku_ip": "invalid-ip"}
     )
     assert response.status_code == 400
@@ -118,7 +129,7 @@ def main():
         print("\nWaiting for server...")
         for i in range(10):
             try:
-                requests.get(f"{API_BASE}/api/status", timeout=1)
+                requests.get(f"{API_BASE}/api/status", headers=_headers(), timeout=1)
                 print("✓ Server is ready")
                 break
             except:

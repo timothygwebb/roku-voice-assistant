@@ -1,4 +1,9 @@
-const API_BASE_URL = window.location.origin;
+// Backend base URL and API token are configurable so the PWA can run
+// from GitHub Pages while the Flask backend stays on the home PC
+// (reached through an ngrok tunnel). Defaults keep LAN use unchanged:
+// the page's own origin, and no token until the server enforces one.
+let backendUrl = normalizeBackendUrl(localStorage.getItem('backendUrl'));
+let apiToken = localStorage.getItem('apiToken') || '';
 let rokuIpAddress = localStorage.getItem('rokuIpAddress') || null;
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -6,13 +11,34 @@ document.addEventListener('DOMContentLoaded', () => {
     checkBrowserSupport();
 });
 
-// Load saved IP
+function normalizeBackendUrl(value) {
+    const trimmed = (value || '').trim().replace(/\/+$/, '');
+    return trimmed || window.location.origin;
+}
+
+function apiUrl(path) {
+    return backendUrl.replace(/\/+$/, '') + path;
+}
+
+function apiHeaders() {
+    const headers = { 'Content-Type': 'application/json' };
+    if (apiToken) headers['Authorization'] = 'Bearer ' + apiToken;
+    // Lets API calls pass the ngrok free-tier browser interstitial.
+    headers['ngrok-skip-browser-warning'] = 'true';
+    return headers;
+}
+
+// Load saved IP, backend URL, and token into the config form.
 function loadConfig() {
     const ipInput = document.getElementById('roku-ip');
     if (rokuIpAddress) ipInput.value = rokuIpAddress;
+    const backendInput = document.getElementById('backend-url');
+    if (backendInput) backendInput.value = localStorage.getItem('backendUrl') || '';
+    const tokenInput = document.getElementById('api-token');
+    if (tokenInput) tokenInput.value = apiToken;
 }
 
-// Save IP + send to backend
+// Save IP + backend URL + token, then send the Roku IP to the backend.
 function saveConfig() {
     const ipInput = document.getElementById('roku-ip');
     const ip = ipInput.value.trim();
@@ -22,19 +48,35 @@ function saveConfig() {
     const ipRegex = /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/;
     if (!ipRegex.test(ip)) return showStatus('Invalid IP address format', true);
 
-    rokuIpAddress = ip;
-    localStorage.setItem('rokuIpAddress', ip);
+    const backendInput = document.getElementById('backend-url');
+    const backendValue = backendInput ? backendInput.value.trim().replace(/\/+$/, '') : '';
+    if (backendValue && !/^https?:\/\/.+/.test(backendValue)) {
+        return showStatus('Backend URL must start with http:// or https://', true);
+    }
+    const tokenInput = document.getElementById('api-token');
+    const tokenValue = tokenInput ? tokenInput.value.trim() : '';
 
-    fetch(`${API_BASE_URL}/api/config`, {
+    rokuIpAddress = ip;
+    backendUrl = normalizeBackendUrl(backendValue);
+    apiToken = tokenValue;
+    localStorage.setItem('rokuIpAddress', ip);
+    localStorage.setItem('backendUrl', backendValue);
+    localStorage.setItem('apiToken', tokenValue);
+
+    fetch(apiUrl('/api/config'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders(),
         body: JSON.stringify({ roku_ip: ip })
     })
-    .then(res => res.json())
-    .then(() => showStatus('Configuration saved'))
+    .then(res => {
+        if (res.status === 401) throw new Error('Unauthorized: check the API token');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+    })
+    .then(data => showStatus(data.message || 'Configuration saved'))
     .catch(err => {
         console.error(err);
-        showStatus('Failed to save configuration', true);
+        showStatus(err.message || 'Failed to save configuration', true);
     });
 }
 
@@ -93,42 +135,49 @@ function startVoiceRecognition() {
 
 // Send a voice transcript to the backend for processing.
 function processVoiceCommand(transcript) {
-    fetch(`${API_BASE_URL}/api/voice`, {
+    fetch(apiUrl('/api/voice'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders(),
         body: JSON.stringify({ command: transcript })
     })
-    .then(res => res.json())
+    .then(res => {
+        if (res.status === 401) throw new Error('Unauthorized: check the API token');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+    })
     .then(data => showStatus(data.message || 'Command sent'))
     .catch(err => {
         console.error(err);
-        showStatus('Failed to process voice command', true);
+        showStatus(err.message || 'Failed to process voice command', true);
     });
 }
 
 // Register the service worker. Only secure contexts (HTTPS or
 // localhost) support workers, so this is a no-op on plain HTTP LAN.
+// The relative URL resolves to /sw.js on the LAN Flask server and to
+// /roku-voice-assistant/sw.js on GitHub Pages.
 if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost')) {
     window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js').catch(err => console.error('Service worker registration failed:', err));
+        navigator.serviceWorker.register('../sw.js').catch(err => console.error('Service worker registration failed:', err));
     });
 }
 
 // FIXED: Correct Roku endpoint
 function sendCommand(command) {
-    fetch(`${API_BASE_URL}/api/roku`, {
+    fetch(apiUrl('/api/roku'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders(),
         body: JSON.stringify({ command })
     })
     .then(res => {
+        if (res.status === 401) throw new Error('Unauthorized: check the API token');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
     })
     .then(() => showStatus(`Sent: ${command}`))
     .catch(err => {
         console.error(err);
-        showStatus(`Error sending ${command}`, true);
+        showStatus(err.message || `Error sending ${command}`, true);
     });
 }
 
