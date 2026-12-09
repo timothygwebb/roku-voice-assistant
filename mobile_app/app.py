@@ -160,7 +160,13 @@ def _require_api_token() -> Optional[Response]:
             {"success": False, "message": "API token is not configured on the server"}
         ), 401
     auth = request.headers.get("Authorization", "")
-    if not hmac.compare_digest(auth, "Bearer " + API_TOKEN):
+    # compare_digest only accepts ASCII str (or bytes). A non-ASCII
+    # bearer value would raise TypeError and 500; compare UTF-8 bytes
+    # instead so bad credentials are rejected with 401. Any str encodes
+    # to UTF-8, so this cannot raise.
+    if not hmac.compare_digest(
+        auth.encode("utf-8"), ("Bearer " + API_TOKEN).encode("utf-8")
+    ):
         return jsonify(
             {"success": False, "message": "Unauthorized: invalid or missing API token"}
         ), 401
