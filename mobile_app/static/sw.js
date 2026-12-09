@@ -1,4 +1,4 @@
-const CACHE_NAME = 'roku-assistant-v3';
+const CACHE_NAME = 'roku-assistant-v4';
 // Relative to the worker script, so the same file works on the LAN
 // Flask server (worker at /sw.js) and on GitHub Pages (worker at
 // /roku-voice-assistant/sw.js).
@@ -14,9 +14,23 @@ const urlsToCache = [
 
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(urlsToCache))
-      .then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then(async cache => {
+      for (const url of urlsToCache) {
+        const response = await fetch(url);
+        if (!response.ok) {
+          throw new TypeError('Failed to precache ' + url + ': ' + response.status);
+        }
+        // Store under the requested URL and, when the server redirected
+        // (Pages serves ROKU as ROKU/), under the final URL too, so
+        // offline navigations to ROKU/ hit the cache. On Flask there is
+        // no redirect, so no alias is added and no /ROKU/ route is ever
+        // fetched.
+        await cache.put(url, response.clone());
+        if (response.url !== new URL(url, self.location.href).href) {
+          await cache.put(response.url, response);
+        }
+      }
+    }).then(() => self.skipWaiting())
   );
 });
 
