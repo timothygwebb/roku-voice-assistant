@@ -1,12 +1,15 @@
-const CACHE_NAME = 'roku-assistant-v2';
+const CACHE_NAME = 'roku-assistant-v3';
+// Relative to the worker script, so the same file works on the LAN
+// Flask server (worker at /sw.js) and on GitHub Pages (worker at
+// /roku-voice-assistant/sw.js).
 const urlsToCache = [
-  '/ROKU',
-  '/static/styles.css',
-  '/static/app.js',
-  '/static/js/mic-access.js',
-  '/static/manifest.json',
-  '/static/icon-192.png',
-  '/static/icon-512.png'
+  'ROKU',
+  'static/styles.css',
+  'static/app.js',
+  'static/js/mic-access.js',
+  'static/manifest.json',
+  'static/icon-192.png',
+  'static/icon-512.png'
 ];
 
 self.addEventListener('install', event => {
