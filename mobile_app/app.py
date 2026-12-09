@@ -5,6 +5,7 @@ Provides REST API endpoints for controlling Roku devices from mobile apps.
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
@@ -105,10 +106,65 @@ app = Flask(
     template_folder="templates",
 )
 
-CORS(app, resources={r"/api/*": {"origins": "*"}})
+# CORS allow-list: the GitHub Pages origin plus local/LAN origins for
+# direct use. The Pages frontend calls the backend cross-origin, so the
+# Pages origin must be listed explicitly; localhost and private-network
+# (RFC 1918) origins cover LAN use without hardcoding any one address.
+# The ngrok-skip-browser-warning header is allowed so API calls through
+# the free ngrok tunnel pass the browser interstitial.
+CORS(
+    app,
+    resources={
+        r"/api/*": {
+            "origins": [
+                r"https://timothygwebb\.github\.io$",
+                r"^https?://(localhost|127\.0\.0\.1"
+                r"|192\.168\.\d{1,3}\.\d{1,3}"
+                r"|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+                r"|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$",
+            ],
+            "allow_headers": [
+                "Content-Type",
+                "Authorization",
+                "ngrok-skip-browser-warning",
+            ],
+        }
+    },
+)
 
 CONFIG_FILE: str = os.path.join(os.path.dirname(__file__), "config.json")
 DEFAULT_ROKU_PORT: int = 8060
+
+# API token auth: the backend is reachable from the public internet via
+# the ngrok tunnel, so every /api/* call must carry the shared token.
+# The token comes from the ROKU_API_TOKEN environment variable and is
+# never stored in the repo. Requests without a valid token get 401.
+# OPTIONS preflights are exempt so browsers can complete CORS checks.
+API_TOKEN: str = os.environ.get("ROKU_API_TOKEN", "")
+
+if not API_TOKEN:
+    logger.warning(
+        "ROKU_API_TOKEN is not set; all /api/* requests will be rejected"
+    )
+
+
+@app.before_request
+def _require_api_token() -> Optional[Response]:
+    """Reject /api/* requests without the shared bearer token."""
+    if not request.path.startswith("/api/"):
+        return None
+    if request.method == "OPTIONS":
+        return None
+    if not API_TOKEN:
+        return jsonify(
+            {"success": False, "message": "API token is not configured on the server"}
+        ), 401
+    auth = request.headers.get("Authorization", "")
+    if not hmac.compare_digest(auth, "Bearer " + API_TOKEN):
+        return jsonify(
+            {"success": False, "message": "Unauthorized: invalid or missing API token"}
+        ), 401
+    return None
 
 # ---------------------------------------------------------
 # Typed Models
