@@ -3,6 +3,9 @@ Flask
 Flask-Cors
 requests
 pyopenssl
+urllib3>=2.8.0
+werkzeug>=3.1.9
+certifi>=2026.10.19
 
 # Add Gunicorn for production-ready WSGI server
 gunicorn
