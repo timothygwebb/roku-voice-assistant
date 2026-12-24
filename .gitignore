@@ -103,3 +103,7 @@ mobile_app/localhost.pfx
 # ----------------------------------------------------------------------
 config.json
 mobile_app/config.json
+
+# Virtualenv and user-specific project files
+.venv/
+*.csproj.user
