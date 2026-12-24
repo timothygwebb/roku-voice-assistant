@@ -6,11 +6,14 @@ Provides REST API endpoints for controlling Roku devices from mobile apps.
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import logging
 import os
 import re
 import threading
+import time
+from collections import deque
 import webbrowser
 from typing import Dict, List, Optional, Tuple
 
@@ -146,6 +149,46 @@ if not API_TOKEN:
     logger.warning(
         "ROKU_API_TOKEN is not set; all /api/* requests will be rejected"
     )
+elif len(API_TOKEN) < 32:
+    logger.warning(
+        "ROKU_API_TOKEN is shorter than 32 characters; use a long random "
+        "token (32+ characters) before exposing the backend through a tunnel"
+    )
+
+# Failed-auth rate limit: the token is the only gate on the public
+# tunnel, so slow down guessing. After MAX_FAILED_AUTHS failures from
+# one IP inside the window, further /api/* calls from that IP get 429
+# until failures age out. Successful auth clears the IP's history.
+MAX_FAILED_AUTHS: int = 10
+FAILED_AUTH_WINDOW_SECONDS: float = 300.0
+_failed_auths: Dict[str, deque] = {}
+_failed_auths_lock = threading.Lock()
+
+
+def _auth_rate_limited(ip: str) -> bool:
+    now = time.monotonic()
+    with _failed_auths_lock:
+        attempts = _failed_auths.get(ip)
+        if not attempts:
+            return False
+        while attempts and now - attempts[0] > FAILED_AUTH_WINDOW_SECONDS:
+            attempts.popleft()
+        return len(attempts) >= MAX_FAILED_AUTHS
+
+
+def _record_failed_auth(ip: str) -> None:
+    now = time.monotonic()
+    with _failed_auths_lock:
+        attempts = _failed_auths.setdefault(ip, deque())
+        while attempts and now - attempts[0] > FAILED_AUTH_WINDOW_SECONDS:
+            attempts.popleft()
+        attempts.append(now)
+    logger.warning("Failed API token authentication from %s", ip)
+
+
+def _clear_failed_auths(ip: str) -> None:
+    with _failed_auths_lock:
+        _failed_auths.pop(ip, None)
 
 
 @app.before_request
@@ -155,7 +198,14 @@ def _require_api_token() -> Optional[Response]:
         return None
     if request.method == "OPTIONS":
         return None
+    client_ip = request.remote_addr or "unknown"
+    if _auth_rate_limited(client_ip):
+        logger.warning("API auth rate limit hit for %s", client_ip)
+        return jsonify(
+            {"success": False, "message": "Too many failed authentication attempts; try again later"}
+        ), 429
     if not API_TOKEN:
+        _record_failed_auth(client_ip)
         return jsonify(
             {"success": False, "message": "API token is not configured on the server"}
         ), 401
@@ -167,9 +217,11 @@ def _require_api_token() -> Optional[Response]:
     if not hmac.compare_digest(
         auth.encode("utf-8"), ("Bearer " + API_TOKEN).encode("utf-8")
     ):
+        _record_failed_auth(client_ip)
         return jsonify(
             {"success": False, "message": "Unauthorized: invalid or missing API token"}
         ), 401
+    _clear_failed_auths(client_ip)
     return None
 
 # ---------------------------------------------------------
@@ -221,6 +273,31 @@ APP_CATALOG: Dict[str, RokuApp] = {
 # ---------------------------------------------------------
 
 
+_RFC1918_NETWORKS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+)
+
+
+def is_valid_roku_ip(value: object) -> bool:
+    """True only for an RFC 1918 private IPv4 address.
+
+    The backend talks to this address on the LAN at the fixed ECP
+    port, so accepting arbitrary addresses would let a stolen token
+    point it at other hosts. Loopback, link-local, public, and
+    malformed addresses are all rejected.
+    """
+    if not isinstance(value, str):
+        return False
+    try:
+        address = ipaddress.ip_address(value.strip())
+    except ValueError:
+        return False
+    return address.version == 4 and any(
+        address in network for network in _RFC1918_NETWORKS
+    )
+
+
 class RokuConfig:
     """Manages Roku device configuration."""
 
@@ -259,7 +336,7 @@ class RokuConfig:
 
     def get_roku_url(self, path: str) -> Optional[str]:
         """Get full Roku URL for a given path."""
-        if not self.roku_ip:
+        if not is_valid_roku_ip(self.roku_ip):
             return None
         return f"http://{self.roku_ip}:{DEFAULT_ROKU_PORT}/{path}"
 
@@ -368,9 +445,13 @@ def config() -> Response:
         if not isinstance(roku_ip, str) or not roku_ip:
             return jsonify({"success": False, "message": "Roku IP address required"}), 400
 
-        ip_pattern = re.compile(r"^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$")
-        if not ip_pattern.match(roku_ip):
-            return jsonify({"success": False, "message": "Invalid IP address format"}), 400
+        if not is_valid_roku_ip(roku_ip):
+            return jsonify(
+                {
+                    "success": False,
+                    "message": "Roku IP must be a private LAN (RFC 1918) IPv4 address",
+                }
+            ), 400
 
         success, msg = roku_config.save_config(roku_ip)
         if success:
@@ -592,6 +673,21 @@ if __name__ == "__main__":
 
     # Host/port are overridable: the iPhone flow needs the LAN interface,
     # not localhost. Defaults serve on all interfaces, port 8443.
+    # Public tunnel mode: serve with waitress (production WSGI) bound
+    # to localhost only, so the tunnel is the sole ingress and the
+    # Flask development server never faces the internet. Enable with
+    # ROKU_PUBLIC_TUNNEL=1 when running behind ngrok/Cloudflare Tunnel.
+    if os.environ.get("ROKU_PUBLIC_TUNNEL") == "1":
+        from waitress import serve
+
+        tunnel_port: int = int(os.environ.get("FLASK_PORT", "5000"))
+        logger.info(
+            "Public tunnel mode: waitress on 127.0.0.1:%s (tunnel is sole ingress)",
+            tunnel_port,
+        )
+        serve(app, host="127.0.0.1", port=tunnel_port)
+        raise SystemExit(0)
+
     host: str = os.environ.get("FLASK_HOST", "0.0.0.0")
     port: int = int(os.environ.get("FLASK_PORT", "8443"))
     use_ssl: bool = os.path.exists(cert_path) and os.path.exists(key_path)

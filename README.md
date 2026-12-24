@@ -38,6 +38,37 @@ Core Python package dependencies (from `requirements.txt`):
 - boto3 (AWS SDK)
 - requests (HTTP client)
 
+The Alexa SDK packages are **not** vendored in this repository (the legacy `.venv` was removed in December 2026) and are not listed in `requirements.txt`. Install them into your environment or bundle them into the Lambda deployment ZIP alongside `lambda_function.py`:
+
+- `ask_sdk_core`
+- `ask_sdk_model`
+- `ask_sdk_runtime`
+- `ask_sdk_dynamodb`
+
+For local debugging of `lambda_function.py` with Python 3.10+, install those packages into your local virtual environment, for example `pip install ask-sdk-core ask-sdk-model ask-sdk-runtime ask-sdk-dynamodb`.
+
+### Mobile App (NEW!)
+
+- 📱 **iPhone 13 Optimized**: Responsive design with iOS-specific features
+- 🎤 **Voice Control**: Native speech recognition for voice commands
+- 📲 **PWA Support**: Install as a native-like app on iOS/Android
+- 🎮 **Touch Controls**: Intuitive interface for navigation and control
+- 🚀 **Quick App Launch**: One-tap access to streaming services
+- 🌐 **Cross-Platform**: Works on any modern mobile browser
+
+## Requirements
+
+### Alexa Integration (Lambda)
+
+- Python 3.10+
+- AWS account with Lambda access
+- Roku device with "Control by mobile apps" enabled
+
+Core Python package dependencies (from `requirements.txt`):
+
+- boto3 (AWS SDK)
+- requests (HTTP client)
+
 Alexa SDK functionality for the Lambda skill is vendored in this repository under the legacy virtualenv at `.venv/ (legacy vendored virtualenv; see note below)`. That directory is **only** used when building the Lambda deployment ZIP (it is bundled alongside `lambda_function.py`) and is not intended to be your local Python 3.10+ virtual environment.
 
 If you want to run `lambda_function.py` locally with Python 3.10+ (for example, to debug the Alexa skill), you must either:
@@ -63,6 +94,10 @@ All dependencies can be installed with:
 ```bash
 pip install -r requirements.txt
 ```
+
+## Public access through a tunnel (GitHub Pages frontend)
+
+The PWA frontend can be hosted free on GitHub Pages while this backend stays on the home PC, reached through a tunnel (ngrok or Cloudflare Tunnel). In that mode run the backend with `ROKU_PUBLIC_TUNNEL=1`: it serves with waitress bound to `127.0.0.1` only, so the tunnel is the sole ingress. Set `ROKU_API_TOKEN` to a long random value (32+ characters) first; every `/api/*` call must carry it as a bearer token, failed authentication is rate-limited per IP, and the Roku address must be a private LAN (RFC 1918) IPv4 address on the fixed ECP port 8060.
 
 ## Quick Start
 
