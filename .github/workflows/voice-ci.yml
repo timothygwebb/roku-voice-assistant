@@ -1,24 +1,24 @@
 name: Voice Assistant CI
 permissions:
   contents: read
-
 on:
   push:
     branches: [ master ]
-
+  pull_request:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-    - name: Checkout repo
-      uses: actions/checkout@v3
-    - name: Set up Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.10'
-    - name: Install dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y ffmpeg
-        pip install -r requirements.txt
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          pip install -r requirements.txt pytest
+      - name: Compile standalone modules
+        run: python -m py_compile lambda_function.py roku_service.py mobile_app/app.py
+      - name: Run standalone tests
+        run: python -m pytest tests/ -q
